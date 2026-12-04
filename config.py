@@ -1,5 +1,6 @@
 # config.py — TTD V2.2 / v0.3
 # Changements v0.3 : B_PERM 5000 -> 10000, N_REP 10 -> 20
+# Corrigé : ajout T_CIBLE qui manquait
 
 import numpy as np
 
@@ -18,6 +19,9 @@ LAMBDA_RIDGE = 1.0
 Z_REF = 1000.0
 DT_MESURE = 0.1
 
+# Cible de température — UTILISÉ PAR generator.py
+T_CIBLE = 37.0
+
 # Consignes O
 O_0 = 0.0
 O_1 = 100.0
@@ -30,14 +34,13 @@ ALPHA = 0.01
 
 # v0.3 : plus de puissance
 B_PERM = 10000  # v0.2 = 5000
-N_REP = 20      # v0.2 = 10, nombre de répétitions par cellule par jour
+N_REP = 20      # v0.2 = 10
 
 N_PRBS = 40
 N_REG = 30
 
 # -------------------------------------------------
-# Seeds — verrouillés, ne pas changer entre v0.2 et v0.3
-# sauf si tu veux une réplication indépendante
+# Seeds — verrouillés
 # -------------------------------------------------
 SEEDS = {
     "factoriel": 42,
