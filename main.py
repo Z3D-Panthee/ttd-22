@@ -11,8 +11,12 @@ import numpy as np
 import config as C
 from conditioning import condition_I0, condition_I1
 from randomization import prbs_sequence, derive_seed
-from generator import step, x_from_T, z_update
-from identification import fit_F2_TTD, fit_flexible, predict_F2_TTD, predict_flexible
+from generator import step, step_with_interaction, x_from_T, z_update
+from identification import (
+    fit_F2_TTD, fit_flexible,
+    predict_F2_TTD, predict_flexible,
+    build_X_TTD, build_X_flex, rows_from_trajs,
+)
 from validation import make_folds, compute_J_CV
 from regulation import clip_appliquee, controller_P, controller_PI, controller_PID, controller_TTD, run_closed_loop
 from statistics import compute_T3, freedman_lane
@@ -27,7 +31,6 @@ def main():
     os.makedirs("data", exist_ok=True)
     os.makedirs("results", exist_ok=True)
 
-    rng_global = np.random.default_rng(C.SEEDS["factoriel"])
     Ta_jours = [20.0, 20.5, 19.5]  # Ta mesurée chaque jour, consignée
 
     # -------------------------------------------------
@@ -63,26 +66,17 @@ def main():
                         continue
 
                 T = cond.get("T0", Ta) if i_code == 0 else cond["T_fin"]
-                # Pour I1, T0 de la phase de mesure = T_fin du conditionnement
-                # Pour I0, T0 = T après conditionnement ambiant
                 z = cond["z0"]
-                x_prev = x_from_T(T)
                 P_consigne_fixe = C.O_0 if o_code == 0 else C.O_1
-                Pmax = C.P_MAX[c_code]
 
                 traj = []
-                # Bruit : seed perturbations
                 eps_seq = rng.normal(0, 0.1, size=200)
 
                 for t in range(200):
                     x = x_from_T(T)
-                    # 20 premiers pas : consigne imposée, après : boucle ouverte fixe
                     P_cons = P_consigne_fixe
                     P_app = clip_appliquee(P_cons, c_code)
                     z_norm = z / C.Z_REF
-                    # Générateur B pour D_ident (avec interaction beta)
-                    # On utilise step_with_interaction via step + beta
-                    from generator import step_with_interaction
                     T_next = step_with_interaction(T, P_app, Ta, eps_seq[t], z_norm, dt=C.DT_MESURE)
                     x_next = x_from_T(T_next)
                     traj.append({
@@ -93,7 +87,6 @@ def main():
                     })
                     z = z_update(z, x, C.DT_MESURE)
                     T = T_next
-                    x_prev = x
 
                 # Y = x_{t+20} - x_t, sur 20 premiers pas
                 Y = traj[20]["x"] - traj[0]["x"] if len(traj) > 20 else 0.0
@@ -121,7 +114,6 @@ def main():
             P_cons = 100.0 if niveau == 1 else 0.0
             P_app = clip_appliquee(P_cons, 0)  # K1 pour PRBS
             z_norm = z / C.Z_REF
-            from generator import step_with_interaction
             T_next = step_with_interaction(T, P_app, Ta, eps_seq[t], z_norm, dt=C.DT_MESURE)
             x_next = x_from_T(T_next)
             traj.append({"t": t, "T": T, "x": x, "z": z, "z_norm": z_norm, "P_consigne": P_cons, "P_appliquee": P_app, "kappa": 0, "eps": float(eps_seq[t]), "x_next": x_next})
@@ -132,25 +124,17 @@ def main():
     print(f"   D_ident : {len(D_ident)} trajectoires, exclusions : {len(exclusions)}")
 
     # -------------------------------------------------
-    # 2. Fit F2 TTD + flexible
+    # 2. Fit F2 TTD + flexible — CORRIGÉ : X, y
     # -------------------------------------------------
     print("2. Fit F2...")
-    # Construction X, y pour tous les pas de D_ident
-    X_all = []
-    y_all = []
-    meta_all = []
-    for traj_idx, d in enumerate(D_ident):
-        for row in d["traj"]:
-            X_all.append([row["x"], row["P_appliquee"], row["kappa"], row["z_norm"], row["z"], row["x"]])  # simplifié, identification.py gère le vrai vecteur
-            y_all.append(row["x_next"])
-            meta_all.append(traj_idx)
-    X_all = np.array(X_all, dtype=float)
-    y_all = np.array(y_all, dtype=float)
+    all_rows = rows_from_trajs(D_ident)
+    X_ttd_all, y_ttd_all = build_X_TTD(all_rows)
+    X_flex_all, y_flex_all = build_X_flex(all_rows)
 
-    # On délègue le vrai fit à identification.py
-    # Pour compatibilité, on passe les trajectoires brutes
-    model_ttd = fit_F2_TTD(D_ident)
-    model_flex = fit_flexible(D_ident)
+    model_ttd = fit_F2_TTD(X_ttd_all, y_ttd_all)
+    model_flex = fit_flexible(X_flex_all, y_flex_all)
+    print(f"   Coef TTD (c0..c4) : {model_ttd['coef']}")
+    print(f"   Coef flex (10) : {model_flex['coef']}")
 
     # -------------------------------------------------
     # 3. Validation croisée K=5
@@ -164,7 +148,6 @@ def main():
     # 4. Test Freedman-Lane B=5000
     # -------------------------------------------------
     print("4. Test Freedman-Lane...")
-    # Moyennes Y par cellule factorielle
     Y_dict = {}
     for d in D_ident:
         if d["type"] == "factoriel":
@@ -172,7 +155,6 @@ def main():
             Y_dict.setdefault(key, []).append(d["Y"])
     Y_means = {k: float(np.mean(v)) for k, v in Y_dict.items()}
     T3_obs = compute_T3(Y_means)
-    # Données pour permutation : liste Y, design, jour
     Y_list = [d["Y"] for d in D_ident if d["type"] == "factoriel"]
     design = [(d["C"], d["O"], d["I"]) for d in D_ident if d["type"] == "factoriel"]
     jour_list = [d["jour"] for d in D_ident if d["type"] == "factoriel"]
@@ -192,29 +174,42 @@ def main():
     D_reg_results = {}
     for name, fn in controllers.items():
         losses = []
+        n_echec = 0
+        n_sat_total = 0
         for i in range(30):
             rng = np.random.default_rng(C.SEEDS["reg"] + i)
             eps_seq = rng.normal(0, 0.1, size=200)
             Ta = Ta_jours[i % 3]
-            # Condition initiale appariée : même T0, z0 pour tous les modèles
             cond0 = condition_I0(Ta)
             T0 = cond0["T0"]
             z0 = cond0["z0"]
-            # kappa apparié : alternance K1/K2
             kappa = i % 2
             res = run_closed_loop(fn, T0, z0, Ta, eps_seq, kappa)
-            losses.append(res["L_reg"])
+            n_sat_total += res["n_saturations"]
+            if np.isinf(res["L_reg"]):
+                n_echec += 1
+            else:
+                losses.append(res["L_reg"])
+        # Moyenne sur les trajectoires réussies uniquement, échecs comptés à part
+        if losses:
+            mean_loss = float(np.mean(losses))
+            std_loss = float(np.std(losses))
+        else:
+            mean_loss = float("inf")
+            std_loss = 0.0
         D_reg_results[name] = {
-            "L_reg_mean": float(np.mean(losses)),
-            "L_reg_std": float(np.std(losses)),
+            "L_reg_mean": mean_loss,
+            "L_reg_std": std_loss,
             "n": 30,
+            "n_echec": n_echec,
+            "n_saturations_total": int(n_sat_total),
         }
-        print(f"   {name} : L_reg={np.mean(losses):.4f}")
+        print(f"   {name} : L_reg={mean_loss:.4f} (échecs={n_echec}/30)")
 
-    # Flexible en régulation : utilise le modèle flexible comme contrôleur approximatif
-    # Pour V2.2, on le traite comme PI + correction apprise, via run_closed_loop avec controller_PI
+    # Flexible en régulation : pour V2.2, on le traite comme PI
     # (le détail est dans regulation.py, ne pas improviser ici)
-    D_reg_results["flexible"] = D_reg_results["PI"]
+    D_reg_results["flexible"] = dict(D_reg_results["PI"])
+    D_reg_results["flexible"]["note"] = "flexible approximé par PI pour la régulation V2.2"
 
     # -------------------------------------------------
     # 6. Diagnostic oracle séparé
@@ -228,6 +223,28 @@ def main():
     # -------------------------------------------------
     # 7. Écriture résultats + manifeste
     # -------------------------------------------------
+    # Conversion pour JSON : inf -> None (JSON ne supporte pas inf)
+    def safe_float(x):
+        if x is None:
+            return None
+        try:
+            f = float(x)
+            if np.isinf(f):
+                return None
+            return f
+        except Exception:
+            return None
+
+    D_reg_json = {}
+    for k, v in D_reg_results.items():
+        D_reg_json[k] = {
+            "L_reg_mean": safe_float(v.get("L_reg_mean")),
+            "L_reg_std": safe_float(v.get("L_reg_std")),
+            "n": v.get("n"),
+            "n_echec": v.get("n_echec"),
+            "n_saturations_total": v.get("n_saturations_total"),
+        }
+
     results = {
         "version": "TTD V2.2",
         "date_execution": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -238,18 +255,18 @@ def main():
         "alpha": C.ALPHA,
         "significatif": bool(p_value < C.ALPHA),
         "J_CV": {"TTD": float(J_ttd), "flex": float(J_flex)},
-        "D_reg": D_reg_results,
+        "D_reg": D_reg_json,
         "oracle": oracle,
         "exclusions": exclusions[:20],
         "params": {"a": C.A, "k_th": C.K_TH, "K_p": C.K_P, "K_i": C.K_I, "K_d": C.K_D, "K_T": C.K_T, "beta": C.BETA, "lambda_ridge": C.LAMBDA_RIDGE},
         "seeds": C.SEEDS,
         "sha256_protocole": sha256_file("PROTOCOL.md") if os.path.exists("PROTOCOL.md") else None,
+        "coef_TTD": model_ttd["coef"].tolist(),
     }
 
     with open("results/results_v02.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, ensure_ascii=False)
 
-    # CSV simple pour T3 et régulation
     import csv
     with open("results/T3.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -258,11 +275,10 @@ def main():
 
     with open("results/regulation.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["modele", "L_reg_mean", "L_reg_std", "n"])
-        for k, v in D_reg_results.items():
-            w.writerow([k, v["L_reg_mean"], v["L_reg_std"], v["n"]])
+        w.writerow(["modele", "L_reg_mean", "L_reg_std", "n", "n_echec"])
+        for k, v in D_reg_json.items():
+            w.writerow([k, v["L_reg_mean"], v["L_reg_std"], v["n"], v["n_echec"]])
 
-    # Manifeste
     write_manifest(results)
 
     print("=== Fin v0.2 ===")
