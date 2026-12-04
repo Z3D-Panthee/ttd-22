@@ -1,6 +1,6 @@
 # identification.py — Fit F2 TTD + flexible, V2.2
-# SANS fuite : aucune innovation eps / eps_prime dans les entrées.
-# X_train, y_train sont déjà construits par validation.py / main.py
+# SANS fuite : aucune innovation dans les entrees.
+# X_train, y_train sont deja construits par validation.py / main.py
 # Normalisation flexible : UNIQUEMENT sur train, jamais sur test.
 
 import numpy as np
@@ -20,7 +20,7 @@ def build_X_TTD(rows):
 
 def build_X_flex(rows):
     # v_t = [x, z, kappa, P, x-x_prev, P*z_norm] + [x^2, z^2, x*z]
-    # x_prev est stocké dans la row si disponible, sinon on utilise x (dérivée = 0)
+    # x_prev est stocke dans la row si disponible, sinon on utilise x (derivee = 0)
     X = []
     y = []
     for r in rows:
@@ -39,7 +39,7 @@ def rows_from_trajs(trajs):
     rows = []
     for obj in trajs:
         if isinstance(obj, dict) and "traj" in obj:
-            # On ajoute x_prev pour le terme dérivé
+            # On ajoute x_prev pour le terme derive
             traj_rows = obj["traj"]
             for i, r in enumerate(traj_rows):
                 r2 = dict(r)
@@ -58,7 +58,7 @@ def rows_from_trajs(trajs):
 
 def fit_F2_TTD(X_train, y_train):
     # X = [1, x_t, P_t, kappa, P_t*z_norm], y = x_{t+1}
-    # Moindres carrés ordinaires, retourne c0..c4
+    # Moindres carres ordinaires, retourne c0..c4
     X = np.array(X_train, dtype=float)
     y = np.array(y_train, dtype=float)
     coef, *_ = np.linalg.lstsq(X, y, rcond=None)
@@ -66,7 +66,7 @@ def fit_F2_TTD(X_train, y_train):
 
 def fit_flexible(X_train, y_train):
     # v_t = [x, z, kappa, P, x-x_prev, P*z_norm] + [x^2, z^2, x*z]
-    # Normalisation : moyenne / écart-type calculés UNIQUEMENT sur train
+    # Normalisation : moyenne / ecart-type calcules UNIQUEMENT sur train
     # Ridge lambda=1.0, retourne (coef, scaler)
     # Ne jamais normaliser avec test
     X = np.array(X_train, dtype=float)
@@ -75,7 +75,7 @@ def fit_flexible(X_train, y_train):
     sigma = X.std(axis=0)
     sigma[sigma == 0] = 1.0
     Xn = (X - mu) / sigma
-    # Biais + Ridge, pas de pénalité sur le biais
+    # Biais + Ridge, pas de penalite sur le biais
     Xn_b = np.column_stack([np.ones(len(Xn)), Xn])
     A = Xn_b.T @ Xn_b + C.LAMBDA_RIDGE * np.eye(Xn_b.shape[1])
     A[0, 0] -= C.LAMBDA_RIDGE
@@ -90,7 +90,7 @@ def predict_F2_TTD(model, x, P, kappa, z_norm):
     return float(v @ coef)
 
 def predict_flexible(model, row_or_v):
-    # Accepte soit un dict row, soit un vecteur v déjà construit
+    # Accepte soit un dict row, soit un vecteur v deja construit
     if isinstance(row_or_v, dict):
         r = row_or_v
         x_prev = r.get("x_prev", r["x"])
