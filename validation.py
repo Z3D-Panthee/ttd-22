@@ -16,15 +16,14 @@ def make_folds(n_traj, K=5, seed=20261206):
         folds.append((train_idx.tolist(), test_idx.tolist()))
     return folds
 
-def _extract_xy(D_ident, indices):
-    # Retourne X_TTD, X_flex, y pour les trajectoires données
-    # On laisse identification.py construire les vecteurs, ici on retourne les trajs
-    return [D_ident[i] for i in indices]
-
 def compute_J_CV(models, D_ident, folds):
-    # models = {"TTD": model_ttd_global, "flex": model_flex_global}
+    # models = {"TTD": model_ttd_global, "flex": model_flex_global} — ignoré, on refit par pli
     # On refait le fit sur chaque pli train pour éviter la fuite.
-    from identification import fit_F2_TTD, fit_flexible, predict_F2_TTD, predict_flexible
+    from identification import (
+        fit_F2_TTD, fit_flexible,
+        predict_F2_TTD, predict_flexible,
+        build_X_TTD, build_X_flex, rows_from_trajs,
+    )
 
     mse_ttd_all = []
     mse_flex_all = []
@@ -35,19 +34,26 @@ def compute_J_CV(models, D_ident, folds):
         train_trajs = [D_ident[i] for i in train_idx]
         test_trajs = [D_ident[i] for i in test_idx]
 
-        m_ttd = fit_F2_TTD(train_trajs)
-        m_flex = fit_flexible(train_trajs)
+        # Construction X, y depuis les trajectoires
+        train_rows = rows_from_trajs(train_trajs)
+        test_rows = rows_from_trajs(test_trajs)
+
+        X_ttd, y_ttd = build_X_TTD(train_rows)
+        X_flex, y_flex = build_X_flex(train_rows)
+
+        # Fit avec la bonne signature X, y
+        m_ttd = fit_F2_TTD(X_ttd, y_ttd)
+        m_flex = fit_flexible(X_flex, y_flex)
 
         # Prédictions sur test
-        for traj in test_trajs:
-            for row in traj["traj"]:
-                y_true = row["x_next"]
-                y_ttd = predict_F2_TTD(m_ttd, row["x"], row["P_appliquee"], row["kappa"], row["z_norm"])
-                y_flex = predict_flexible(m_flex, row)
-                mse_ttd_all.append((y_true - y_ttd) ** 2)
-                mse_flex_all.append((y_true - y_flex) ** 2)
-                mae_ttd_all.append(abs(y_true - y_ttd))
-                mae_flex_all.append(abs(y_true - y_flex))
+        for r in test_rows:
+            y_true = r["x_next"]
+            y_ttd_pred = predict_F2_TTD(m_ttd, r["x"], r["P_appliquee"], r["kappa"], r["z_norm"])
+            y_flex_pred = predict_flexible(m_flex, r)
+            mse_ttd_all.append((y_true - y_ttd_pred) ** 2)
+            mse_flex_all.append((y_true - y_flex_pred) ** 2)
+            mae_ttd_all.append(abs(y_true - y_ttd_pred))
+            mae_flex_all.append(abs(y_true - y_flex_pred))
 
     J_ttd = float(np.mean(mse_ttd_all)) if mse_ttd_all else float("inf")
     J_flex = float(np.mean(mse_flex_all)) if mse_flex_all else float("inf")
