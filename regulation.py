@@ -21,22 +21,23 @@ def controller_TTD(x, z, kappa, x_prev):
     return K_P*x + K_I*z + K_T*kappa*x*(z/Z_REF)
 
 def run_closed_loop(controller_fn, T0, z0, Ta, eps_sequence, kappa):
+    # x = T_CIBLE - T  (meme definition que x_from_T dans generator.py)
     # x_{-1} = x_0 pour PID
-    # Boucle 200 pas : consigne -> appliquée -> step -> x, z
-    # Retourne (L_reg, trajectoire complète, n_saturations, violations)
+    # Boucle 200 pas : consigne -> appliquee -> step -> x, z
+    # Retourne (L_reg, trajectoire complete, n_saturations, violations)
     T = T0
     z = z0
-    x_prev = T0 - C.T_CIBLE  # x0
+    x_prev = C.T_CIBLE - T0
     trajectoire = []
     n_saturations = 0
     violations = 0
     L_reg = 0.0
 
     for k in range(200):
-        x = T - C.T_CIBLE
-        # 1. Consigne du contrôleur
+        x = C.T_CIBLE - T
+        # 1. Consigne du controleur
         P_consigne = controller_fn(x, z, kappa, x_prev)
-        # 2. Clip appliqué
+        # 2. Clip applique
         P_appliquee = clip_appliquee(P_consigne, kappa)
         if P_appliquee != P_consigne:
             n_saturations += 1
@@ -44,10 +45,10 @@ def run_closed_loop(controller_fn, T0, z0, Ta, eps_sequence, kappa):
         eps_prime = eps_sequence[k] if k < len(eps_sequence) else 0.0
         # 4. Step physique
         T_new = step(T=T, P_appliquee=P_appliquee, Ta=Ta, eps_prime=eps_prime, dt=1.0)
-        # 5. Mise à jour intégrale z (somme des x)
+        # 5. Mise a jour integrale z (somme des x)
         z = z + x
         trajectoire.append((T_new, P_appliquee, x, z))
-        # 6. Critère L_reg = somme x^2
+        # 6. Critere L_reg = somme x^2
         L_reg += x * x
         if abs(x) > 10.0:
             violations += 1
