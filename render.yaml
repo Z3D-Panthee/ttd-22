@@ -1,0 +1,7 @@
+services:
+    - type: worker
+    name: ttd-v22-execution
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m pytest tests/test_feasibility.py -v && python main.py
+    autoDeploy: false
