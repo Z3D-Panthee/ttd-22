@@ -185,11 +185,13 @@ def main():
             z0 = cond0["z0"]
             kappa = i % 2
             res = run_closed_loop(fn, T0, z0, Ta, eps_seq, kappa)
-            n_sat_total += res["n_saturations"]
-            if np.isinf(res["L_reg"]):
+            # CORRIGE : res est un tuple (L_reg, trajectoire, n_saturations, violations)
+            L_reg_val, _, n_sat_val, _ = res
+            n_sat_total += n_sat_val
+            if np.isinf(L_reg_val):
                 n_echec += 1
             else:
-                losses.append(res["L_reg"])
+                losses.append(L_reg_val)
         # Moyenne sur les trajectoires réussies uniquement, échecs comptés à part
         if losses:
             mean_loss = float(np.mean(losses))
