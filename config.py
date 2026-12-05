@@ -1,7 +1,9 @@
-# config.py — TTD V2.2 / v0.6 EUREKA
-# v0.6 : N_REP 20 -> 40, graine indépendante, règles préenregistrées
-# Base : config.py v0.5, modifications listées ci-dessous
-# CORRECTIONS v0.6 (audit) :
+# config.py — TTD V2.2 / v0.6.3
+# v0.6.3 : PENALITE 10 -> 1000 fixe, TA_JOURS dans config, N_REP=40
+# Base : config.py v0.6, modifications listées ci-dessous
+# CORRECTIONS v0.6.3 (audit) :
+# - PENALITE_ECHEC_FIXE = 1000.0, seule source de vérité. Ancien ECHEC_PENALITE=10 supprimé.
+# - TA_JOURS = [20.0, 20.5, 19.5] dans config, plus codé en dur dans main.py.
 # - TTD = PI + interaction, PAS PID + interaction
 # - z = accumulation erreur thermique, PAS "usure physique"
 # - kappa = état de configuration, PAS une propriété physique
@@ -24,41 +26,43 @@ LAMBDA_RIDGE = 1.0
 BETA = 0.0005
 SEEDS = {
   "factoriel": 20261211,  # v0.6 INDEPENDANT, v0.5 = 20261210
-  "perturbations": 20261205,  # inchangé v0.5
-  "split": 20261206,  # inchangé v0.5
-  "prbs": 20261207,  # inchangé v0.5
-  "reg": 20261208,  # inchangé v0.5
+  "perturbations": 20261205,
+  "split": 20261206,
+  "prbs": 20261207,
+  "reg": 20261208,
 }
-ALPHA = 0.01  # inchangé, fixé AVANT
-B_PERM = 10000  # inchangé
-K_CV = 5  # inchangé
+ALPHA = 0.01
+B_PERM = 10000
+K_CV = 5
 N_REP = 40  # v0.6, v0.5 = 20
-N_PRBS = 40  # inchangé
-N_REG = 30  # inchangé
+N_PRBS = 40
+N_REG = 30
 
-# --- Règles préenregistrées v0.6 ---
-# Effectif attendu : 8 cellules x N_REP x 3 jours + 40 PRBS = 1000
-# Si N != 1000, main.py doit S'ARRÊTER avec RuntimeError, pas warning
+# --- v0.6.3 ---
+TA_JOURS = [20.0, 20.5, 19.5]
 
-# Règle échecs (Correction 7) :
+# Règle échecs v0.6.3 :
 # Échec = L_reg = inf (T hors [15, 60])
 # On publie TOUJOURS les deux chiffres :
 #  - L_reg_mean_succes : moyenne sur réussies uniquement
-#  - L_reg_mean_penalise : moyenne où échec = pire L_reg observé + ECHEC_PENALITE
+#  - L_reg_mean_penalise : moyenne où échec = 1000.0
 # Classement principal = L_reg_mean_penalise, pour ne pas récompenser l'échec.
-ECHEC_PENALITE = 10.0
+PENALITE_ECHEC_FIXE = 1000.0
 
-# Règle flexible (Correction 5) :
+# Règle flexible :
 # Le modèle flexible prédictif n'est PAS un contrôleur.
 # On NE copie PAS PI sous le nom flexible.
 # En régulation, on compare uniquement : P, PI, PID, TTD, TTD_ablated.
 # Le flexible n'apparaît qu'en prédiction (J_CV), jamais en régulation.
 
-# Règle ablation (Correction 8) :
+# Règle ablation :
 # L'ablation se juge sur différences APPARIÉES (même eps, même Ta, même kappa),
 # pas sur différence de deux moyennes. On publie mean_diff, std_diff, IC, win_rate.
 
-# Règle 12 cellules (Correction 4) :
+# Règle 12 cellules :
 # D_ident : 12 cellules = 2 kappa x 3 Ta x 2 I
 # D_reg v0.6 : on ne prétend PAS tester 12 cellules en régulation si on n'utilise que I0.
 # On teste explicitement kappa x Ta (I=0) en régulation, et on l'écrit comme tel.
+
+# Effectif attendu : 8 cellules x N_REP x 3 jours + 40 PRBS = 1000
+# Si N != 1000, main.py doit S'ARRÊTER avec RuntimeError, pas warning
