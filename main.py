@@ -1,6 +1,7 @@
-# main.py — Orchestration V2.2, exécution v0.3
+# main.py — Orchestration V2.2, exécution v0.4
 # Ordre verrouillé : D_ident -> Fit -> CV -> T3 -> D_reg -> Manifest
 # Aucune donnée de D_reg ne retourne dans D_ident.
+# v0.4 : REPLICATION de v0.3 avec graine indépendante (config.py : factoriel 20261204 -> 20261209)
 # v0.3 : N_REP 10 -> 20 (520 trajectoires), B_PERM 5000 -> 10000
 
 import os
@@ -28,18 +29,18 @@ def sha256_dict(d):
     return hashlib.sha256(s).hexdigest()
 
 def main():
-    print("=== TTD V2.2 — Exécution v0.3 ===")
+    print("=== TTD V2.2 — Exécution v0.4 ===")
     os.makedirs("data", exist_ok=True)
     os.makedirs("results", exist_ok=True)
 
-    # v0.3 : lecture depuis config, fallback 20 si ancien config.py
+    # v0.4 : lecture depuis config, fallback 20 si ancien config.py
     N_REP = getattr(C, "N_REP", 20)
     print(f"   N_REP={N_REP}, B_PERM={C.B_PERM}")
 
     Ta_jours = [20.0, 20.5, 19.5]  # Ta mesurée chaque jour, consignée
 
     # -------------------------------------------------
-    # 1. D_ident : 480 factoriel + 40 PRBS = 520 (v0.3)
+    # 1. D_ident : 480 factoriel + 40 PRBS = 520 (v0.4)
     # -------------------------------------------------
     print("1. Génération D_ident...")
     D_ident = []
@@ -50,7 +51,7 @@ def main():
 
     for jour_idx, Ta in enumerate(Ta_jours):
         for (c_code, o_code, i_code) in cellules:
-            # v0.3 : N_REP répétitions admissibles par cellule par jour
+            # v0.4 : N_REP répétitions admissibles par cellule par jour
             retenues = 0
             tentatives = 0
             while retenues < N_REP and tentatives < 100:
@@ -150,7 +151,7 @@ def main():
     print(f"   J_CV TTD={J_ttd:.4f}, Flex={J_flex:.4f}")
 
     # -------------------------------------------------
-    # 4. Test Freedman-Lane B=10000 (v0.3)
+    # 4. Test Freedman-Lane B=10000 (v0.4)
     # -------------------------------------------------
     print("4. Test Freedman-Lane...")
     Y_dict = {}
@@ -230,7 +231,6 @@ def main():
     # -------------------------------------------------
     # 7. Écriture résultats + manifeste
     # -------------------------------------------------
-    # Conversion pour JSON : inf -> None (JSON ne supporte pas inf)
     def safe_float(x):
         if x is None:
             return None
@@ -254,7 +254,7 @@ def main():
 
     results = {
         "version": "TTD V2.2",
-        "execution": "v0.3",
+        "execution": "v0.4",
         "date_execution": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "n_D_ident": len(D_ident),
         "n_exclusions": len(exclusions),
@@ -272,16 +272,16 @@ def main():
         "coef_TTD": model_ttd["coef"].tolist(),
     }
 
-    with open("results/results_v03.json", "w", encoding="utf-8") as f:
+    with open("results/results_v04.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, ensure_ascii=False)
 
     import csv
-    with open("results/T3_v03.csv", "w", newline="", encoding="utf-8") as f:
+    with open("results/T3_v04.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["T3_obs", "p_value", "alpha", "significatif"])
         w.writerow([T3_obs, p_value, C.ALPHA, p_value < C.ALPHA])
 
-    with open("results/regulation_v03.csv", "w", newline="", encoding="utf-8") as f:
+    with open("results/regulation_v04.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["modele", "L_reg_mean", "L_reg_std", "n", "n_echec"])
         for k, v in D_reg_json.items():
@@ -289,9 +289,9 @@ def main():
 
     write_manifest(results)
 
-    print("=== Fin v0.3 ===")
+    print("=== Fin v0.4 ===")
     print(f"T3={T3_obs:.4f}, p={p_value:.4f}, J_TTD={J_ttd:.4f}, J_flex={J_flex:.4f}")
-    print("Fichiers : results/results_v03.json, results/T3_v03.csv, results/regulation_v03.csv, MANIFEST.json")
+    print("Fichiers : results/results_v04.json, results/T3_v04.csv, results/regulation_v04.csv, MANIFEST.json")
 
 if __name__ == "__main__":
     main()
