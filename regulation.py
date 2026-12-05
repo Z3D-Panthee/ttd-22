@@ -1,20 +1,20 @@
-# regulation.py — Contrôleurs + boucle fermée, V2.2 / v0.6.1
-# Base : regulation.py v0.5 + corrections v0.6 + audit v0.6.1
-# CORRECTIONS v0.6.1 (audit) :
-# A. Pénalité : 50 -> 1000. Borne théorique L_reg réussite = 635.
+# regulation.py — Contrôleurs + boucle fermée, V2.2 / v0.6.3
+# v0.6.3 : en-tête aligné, P_RMS explicite, pénalité toujours depuis config.py
+# A. Pénalité : 1000. Borne théorique L_reg réussite = 635.
 #    1000 > 635, donc un échec ne peut JAMAIS battre une réussite.
 #    + classement lexicographique : réussie > échouée, toujours.
-# B. Vérification de l'état FINAL T après la boucle (avant : oublié).
+# B. Vérification de l'état FINAL T après la boucle.
 # C. Pénalité définie UNE SEULE FOIS dans config.py, importée ici. Plus de 2 sources.
 # D. P_moy = vraie moyenne arithmétique, P_RMS = racine moyenne carrée. Les deux.
-# E. eps_sequence doit faire EXACTEMENT 200, sinon RuntimeError (plus de 0 silencieux).
+# E. eps_sequence doit faire EXACTEMENT 200, sinon RuntimeError.
 # F. duree_saturation = n_saturations * DT_MESURE (en secondes, pas en pas).
 
+import math
 import config as C
 from generator import step, step_with_interaction, x_from_T, z_update
 
-# Pénalité importée de config.py — SEULE source de vérité (Correction C)
-# config.py v0.6.1 : PENALITE_ECHEC_FIXE = 1000.0
+# Pénalité importée de config.py — SEULE source de vérité
+# config.py v0.6.3 : PENALITE_ECHEC_FIXE = 1000.0
 # Justification : borne théorique L_reg réussite = 625 + 10 = 635, 1000 > 635
 PENALITE_ECHEC_FIXE = C.PENALITE_ECHEC_FIXE
 T_MIN_ADMISSIBLE = 15.0
@@ -42,7 +42,6 @@ def controller_TTD_ablated(x, z, kappa, x_prev):
     return C.K_P * x + C.K_I * z
 
 def run_closed_loop(controller_fn, T0, z0, Ta, eps_sequence, kappa):
-    # Correction E : exiger exactement 200 perturbations
     if len(eps_sequence) != N_PAS:
         raise RuntimeError(f"eps_sequence doit faire exactement {N_PAS}, reçu {len(eps_sequence)}. Exécution interrompue.")
     T = float(T0)
@@ -60,10 +59,8 @@ def run_closed_loop(controller_fn, T0, z0, Ta, eps_sequence, kappa):
         x = x_from_T(T)
         P_cons = float(controller_fn(x, z, kappa, x_prev))
         P_app = clip_appliquee(P_cons, kappa)
-        # Saturation = consigne hors bornes (événement de commande)
         if P_cons != P_app:
             n_saturations += 1
-        # Violation = puissance appliquée hors bornes (ne devrait jamais arriver, clip)
         if P_app > C.P_MAX[kappa] + 0.01 or P_app < -0.01:
             n_violations += 1
         if T < T_MIN_ADMISSIBLE or T > T_MAX_ADMISSIBLE:
@@ -78,7 +75,7 @@ def run_closed_loop(controller_fn, T0, z0, Ta, eps_sequence, kappa):
         x_prev = x
         z = z_update(z, x, C.DT_MESURE)
         T = T_next
-    # Correction B : vérifier l'état FINAL après la boucle
+    # Vérification de l'état FINAL après la boucle
     if T < T_MIN_ADMISSIBLE or T > T_MAX_ADMISSIBLE:
         n_hors_intervalle += 1
     T_len = N_PAS
@@ -91,7 +88,6 @@ def run_closed_loop(controller_fn, T0, z0, Ta, eps_sequence, kappa):
         L_reg_penalise = float(PENALITE_ECHEC_FIXE)
     else:
         L_reg_penalise = float(L_reg_brut)
-    # Correction F : durée en secondes
     duree_saturation = float(n_saturations * C.DT_MESURE)
     return {
         "L_reg": float(L_reg_brut),
@@ -105,9 +101,9 @@ def run_closed_loop(controller_fn, T0, z0, Ta, eps_sequence, kappa):
         "duree_saturation": duree_saturation,
         "n_violations": n_violations,
         "n_hors_intervalle": n_hors_intervalle,
-        "P_moy": float(sum_P / T_len),  # Correction D : vraie moyenne arithmétique
-        "P_RMS": float(sum_P2 / T_len) ** 0.5,  # Correction D : racine moyenne carrée
-        "T_final": float(T),  # NOUVEAU : pour audit état final
+        "P_moy": float(sum_P / T_len),
+        "P_RMS": float(math.sqrt(sum_P2 / T_len)),
+        "T_final": float(T),
     }
 
 def run_paired(controller_fn_a, controller_fn_b, T0, z0, Ta, eps_sequence, kappa):
@@ -117,8 +113,6 @@ def run_paired(controller_fn_a, controller_fn_b, T0, z0, Ta, eps_sequence, kappa
     res_a = run_closed_loop(controller_fn_a, T0, z0, Ta, eps_sequence, kappa)
     res_b = run_closed_loop(controller_fn_b, T0, z0, Ta, eps_sequence, kappa)
     diff = float(res_b["L_reg_penalise"] - res_a["L_reg_penalise"])
-    # Classement lexicographique : on ne compare L_reg que si même statut échec
-    # Si statuts différents, le non-échec gagne, quel que soit L_reg_penalise
     if res_a["echec"] != res_b["echec"]:
         a_gagne = bool(not res_a["echec"] and res_b["echec"])
     else:
