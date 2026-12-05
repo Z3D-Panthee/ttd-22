@@ -1,6 +1,5 @@
-# config.py — TTD V2.2 / v0.4
-# REPLICATION de v0.3. Seul changement : graine indépendante.
-# Tout le reste = v0.3 exact.
+# config.py — TTD V2.2 / v0.5
+# v0.5 : regulation corrigée + graine indépendante
 
 T_CIBLE = 40.0
 A = 0.02
@@ -18,7 +17,7 @@ K_P_HOLD = 1.0
 LAMBDA_RIDGE = 1.0
 BETA = 0.0005
 SEEDS = {
-  "factoriel": 20261209,  # v0.3 = 20261204 -> v0.4 INDEPENDANT
+  "factoriel": 20261210,  # v0.5 INDEPENDANT
   "perturbations": 20261205,
   "split": 20261206,
   "prbs": 20261207,
