@@ -1,5 +1,6 @@
 # tests/test_feasibility.py
-# Tests de faisabilité V2.2 — v0.3 — doivent TOUS passer avant toute exécution
+# Tests de faisabilité V2.2 — v0.5 — doivent TOUS passer avant toute exécution
+# v0.5 : protocole v0.5 (regulation corrigée) + graine factoriel 20261210
 # Si un test échoue, on corrige le code, pas le protocole.
 
 import math
@@ -58,7 +59,7 @@ def test_no_leak():
     assert "eps_t" not in content, "Fuite: eps_t dans identification.py"
 
 def test_config_frozen():
-    """Paramètres gelés V2.2 — v0.3"""
+    """Paramètres gelés V2.2 — v0.5"""
     assert C.T_CIBLE == 40.0
     assert C.A == 0.02
     assert C.K_TH == 0.01
@@ -72,6 +73,6 @@ def test_config_frozen():
     assert C.N_REP == 20  # v0.3, v0.2 = 10
     assert C.ALPHA == 0.01
     assert C.K_CV == 5
-    assert C.SEEDS["factoriel"] == 20261204
+    assert C.SEEDS["factoriel"] == 20261210  # v0.5, v0.4 = 20261209, v0.3 = 20261204
     assert C.SEEDS["prbs"] == 20261207
     assert C.SEEDS["reg"] == 20261208
