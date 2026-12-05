@@ -4,6 +4,7 @@
 # Si un test échoue, on corrige le code, pas le protocole.
 
 import math
+import re
 import sys
 import os
 
@@ -77,8 +78,6 @@ def test_config_frozen_v063():
     assert C.PENALITE_ECHEC_FIXE == 1000.0, f"PENALITE={C.PENALITE_ECHEC_FIXE}, attendu 1000.0"
     assert hasattr(C, "N_PRBS"), "config.py : N_PRBS manquant"
     assert C.N_PRBS == 40
-    # Graines : à vérifier dans ton config.py v0.6.3, ne pas deviner
-    # On vérifie juste qu'elles existent et sont distinctes
     assert "factoriel" in C.SEEDS and "prbs" in C.SEEDS and "reg" in C.SEEDS and "split" in C.SEEDS
     assert len(set([C.SEEDS["factoriel"], C.SEEDS["prbs"], C.SEEDS["reg"], C.SEEDS["split"]])) == 4, "Graines doivent être distinctes"
 
@@ -87,9 +86,12 @@ def test_penalite_single_source():
     path = os.path.join(os.path.dirname(__file__), "..", "regulation.py")
     with open(path, "r", encoding="utf-8") as f:
         content = f.read()
-    # Interdit : PENALITE_ECHEC_FIXE = 50.0 ou = 10.0 en local
-    assert "PENALITE_ECHEC_FIXE = 50" not in content, "regulation.py : pénalité locale 50, à supprimer"
-    assert "PENALITE_ECHEC_FIXE = 10" not in content, "regulation.py : pénalité locale 10, à supprimer"
+    # v0.6.3 : regex avec frontière, pour ne pas confondre 10 et 1000
+    # "PENALITE_ECHEC_FIXE = 10" seul donnerait un faux positif sur "1000"
+    assert not re.search(r"PENALITE_ECHEC_FIXE\s*=\s*10\.0\b", content), "regulation.py : pénalité locale 10, à supprimer"
+    assert not re.search(r"PENALITE_ECHEC_FIXE\s*=\s*10\b(?!\d)", content), "regulation.py : pénalité locale 10, à supprimer"
+    assert not re.search(r"PENALITE_ECHEC_FIXE\s*=\s*50\.0\b", content), "regulation.py : pénalité locale 50, à supprimer"
+    assert not re.search(r"PENALITE_ECHEC_FIXE\s*=\s*50\b(?!\d)", content), "regulation.py : pénalité locale 50, à supprimer"
     # Exigé : import depuis config
     assert "C.PENALITE_ECHEC_FIXE" in content or "PENALITE_ECHEC_FIXE = C." in content, "regulation.py : doit importer PENALITE depuis config.py"
     # Vérification que regulation utilise bien 1000
@@ -99,7 +101,6 @@ def test_penalite_single_source():
 def test_predict_api_unified():
     """predict(model, X) batch == predict un par un, TTD et flexible"""
     from identification import build_X_TTD, build_X_flex, fit_F2_TTD, fit_flexible, predict_F2_TTD, predict_flexible
-    # Données synthétiques minimales, pas de fuite
     rows = [
         {"x": 20.0, "P_appliquee": 50.0, "kappa": 0, "z_norm": 1.0, "z": 200.0, "x_next": 21.0, "x_prev": 19.0},
         {"x": 21.0, "P_appliquee": 60.0, "kappa": 1, "z_norm": 1.1, "z": 210.0, "x_next": 22.0, "x_prev": 20.0},
@@ -110,20 +111,16 @@ def test_predict_api_unified():
     m_ttd = fit_F2_TTD(X_ttd, y_ttd)
     pred_batch = np.asarray(predict_F2_TTD(m_ttd, X_ttd), dtype=float)
     assert pred_batch.shape == (4,), f"predict TTD batch shape={pred_batch.shape}, attendu (4,)"
-    # Flexible
     X_flex, y_flex = build_X_flex(rows)
     m_flex = fit_flexible(X_flex, y_flex)
     pred_flex = np.asarray(predict_flexible(m_flex, X_flex), dtype=float)
     assert pred_flex.shape == (4,), f"predict flex batch shape={pred_flex.shape}, attendu (4,)"
-    # Pas de NaN
     assert not np.isnan(pred_batch).any()
     assert not np.isnan(pred_flex).any()
 
 def test_T3_harmonise():
     """compute_T3(Y, design, jour) == T3_obs de freedman_lane, même contraste"""
     from statistics import compute_T3, freedman_lane
-    # Plan équilibré 8 cellules x 2 répliques, sans effet jour (jour=0 partout)
-    # Y fictifs, juste pour vérifier que les deux fonctions donnent le même chiffre
     Y = [1.0, 1.1, 2.0, 2.1, 3.0, 3.1, 4.0, 4.1, 5.0, 5.1, 6.0, 6.1, 7.0, 7.1, 8.0, 8.1]
     design = [(0,0,0),(0,0,0),(0,0,1),(0,0,1),(0,1,0),(0,1,0),(0,1,1),(0,1,1),
               (1,0,0),(1,0,0),(1,0,1),(1,0,1),(1,1,0),(1,1,0),(1,1,1),(1,1,1)]
