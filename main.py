@@ -1,6 +1,7 @@
-# main.py — Orchestration V2.2, exécution v0.6.2
+# main.py — Orchestration V2.2, exécution v0.6.3
 # Ordre verrouillé : D_ident -> Fit -> CV (sans fuite) -> T3 -> D_reg (appariée) -> Ablation -> Résidus OOS -> Manifest
 # Aucune donnée de D_reg ne retourne dans D_ident.
+# v0.6.3 : TA_JOURS depuis config.py, freedman_lane 3 retours, fichiers v063
 # v0.6.2 : corrige les 9 points de l'audit de main.py v0.6
 # 1. CV : ré-fit par pli, jamais de modèle déjà fitté sur tout
 # 2. PRBS : 40 séquences DISTINCTES, une graine par trajectoire
@@ -50,16 +51,11 @@ def paired_stats(diffs):
     mean = float(np.mean(diffs))
     std = float(np.std(diffs, ddof=1)) if n > 1 else 0.0
     se = std / math.sqrt(n) if n > 0 else 0.0
-    # IC 95% normal (n=30, approximation valable, on documente)
     ic_low = mean - 1.96 * se
     ic_high = mean + 1.96 * se
-    # Test t apparié : H0 mean=0
     if std > 0 and n > 1:
         t_stat = mean / se if se > 0 else 0.0
-        # p bilatéral via approximation normale (on ne réinvente pas scipy ici)
-        # On publie t, et on laisse le calcul exact à statistics.py si dispo
         from math import erf, sqrt
-        # p = 2*(1-Phi(|t|)) avec approx normale
         p_paire = float(2.0 * (1.0 - 0.5 * (1.0 + erf(abs(t_stat) / sqrt(2.0)))))
         cohen_dz = float(mean / std) if std > 0 else 0.0
     else:
@@ -69,23 +65,26 @@ def paired_stats(diffs):
     return {"n": int(n), "mean_diff": mean, "std_diff": std, "IC95_low": float(ic_low), "IC95_high": float(ic_high), "t_stat": float(t_stat), "p_paire": float(p_paire), "cohen_dz": float(cohen_dz)}
 
 def main():
-    print("=== TTD V2.2 — Exécution v0.6.2 ===")
+    print("=== TTD V2.2 — Exécution v0.6.3 ===")
     os.makedirs("data", exist_ok=True)
     os.makedirs("results", exist_ok=True)
 
-    # Vérification bloquante préenregistrée (audit Correction 3)
+    # Vérification bloquante préenregistrée
     N_REP = getattr(C, "N_REP", 40)
-    Ta_jours = [20.0, 20.5, 19.5]
-    expected_n = 8 * N_REP * len(Ta_jours) + 40
+    # v0.6.3 : TA_JOURS depuis config.py, jamais codé en dur
+    Ta_jours = list(C.TA_JOURS)
+    N_PRBS = getattr(C, "N_PRBS", 40)
+    expected_n = 8 * N_REP * len(Ta_jours) + N_PRBS
     if N_REP != 40:
         raise RuntimeError(f"N_REP incorrect : {N_REP}, attendu : 40")
     if getattr(C, "PENALITE_ECHEC_FIXE", None) != 1000.0:
         raise RuntimeError(f"PENALITE_ECHEC_FIXE incorrect : {getattr(C, 'PENALITE_ECHEC_FIXE', None)}, attendu : 1000.0")
-    print(f"   N_REP={N_REP}, attendu D_ident={expected_n}, B_PERM={C.B_PERM}, ALPHA={C.ALPHA} (fixé avant), PENALITE={C.PENALITE_ECHEC_FIXE}")
+    if Ta_jours != [20.0, 20.5, 19.5]:
+        raise RuntimeError(f"TA_JOURS incorrect : {Ta_jours}, attendu : [20.0, 20.5, 19.5]")
+    print(f"   N_REP={N_REP}, attendu D_ident={expected_n}, B_PERM={C.B_PERM}, ALPHA={C.ALPHA} (fixé avant), PENALITE={C.PENALITE_ECHEC_FIXE}, TA_JOURS={Ta_jours}")
 
     # -------------------------------------------------
     # 1. D_ident : 960 factoriel + 40 PRBS = 1000
-    #    8 cellules C x O x I par jour x 3 jours = 24 combinaisons facteur-jour
     # -------------------------------------------------
     print("1. Génération D_ident...")
     D_ident = []
@@ -129,12 +128,10 @@ def main():
                 D_ident.append({"type": "factoriel", "jour": jour_idx, "Ta": Ta, "cellule": (c_code, o_code, i_code), "C": c_code, "O": o_code, "I": i_code, "z0": cond["z0"], "Y": float(Y), "traj": traj})
                 retenues += 1
 
-    # PRBS : Correction 2 — 40 séquences DISTINCTES, une graine par trajectoire
-    # Ne plus réutiliser une seule prbs_bits pour les 40.
-    # Convention LFSR : à vérifier dans randomization.py, on documente la graine utilisée.
-    for idx in range(40):
+    # PRBS : 40 séquences DISTINCTES, une graine par trajectoire
+    for idx in range(N_PRBS):
         Ta = Ta_jours[idx % 3]
-        seed_prbs_idx = C.SEEDS["prbs"] + idx * 1000 + 7  # graine distincte par trajectoire
+        seed_prbs_idx = C.SEEDS["prbs"] + idx * 1000 + 7
         prbs_bits_idx = prbs_sequence(seed=seed_prbs_idx, n_levels=20)
         rng = np.random.default_rng(seed_prbs_idx)
         cond = condition_I0(Ta)
@@ -172,41 +169,31 @@ def main():
     print(f"   Coef flex (10) : {model_flex_full['coef']}")
 
     # -------------------------------------------------
-    # 3. Validation croisée K=5 — Correction 1 : SANS FUITE
-    #    Chaque pli ré-fitte sur entraînement uniquement.
-    #    On n'utilise JAMAIS model_ttd_full / model_flex_full pour calculer J_CV.
+    # 3. Validation croisée K=5 — SANS FUITE
     # -------------------------------------------------
     print("3. Validation croisée K=5 (sans fuite, ré-fit par pli)...")
     folds = make_folds(n_traj=len(D_ident), K=C.K_CV, seed=C.SEEDS["split"])
-    # folds : liste de (train_idx, test_idx) sur trajectoires
-    # On stocke aussi les résidus OOS par trajectoire pour Correction 6
-    oos_resid_ttd = []  # liste de {"traj_idx":..., "resid": [...]}
+    oos_resid_ttd = []
     oos_resid_flex = []
     J_ttd_list = []
     J_flex_list = []
     for fold_idx, (train_idx, test_idx) in enumerate(folds):
         train_trajs = [D_ident[i] for i in train_idx]
         test_trajs = [D_ident[i] for i in test_idx]
-        # Fit sur TRAIN uniquement
         rows_train = rows_from_trajs(train_trajs)
         X_ttd_tr, y_ttd_tr = build_X_TTD(rows_train)
         X_flex_tr, y_flex_tr = build_X_flex(rows_train)
         m_ttd = fit_F2_TTD(X_ttd_tr, y_ttd_tr)
         m_flex = fit_flexible(X_flex_tr, y_flex_tr)
-        # Test sur TEST uniquement
         rows_test = rows_from_trajs(test_trajs)
         X_ttd_te, y_ttd_te = build_X_TTD(rows_test)
         X_flex_te, y_flex_te = build_X_flex(rows_test)
         y_pred_ttd = predict_F2_TTD(m_ttd, X_ttd_te)
         y_pred_flex = predict_flexible(m_flex, X_flex_te)
-        # J = MSE sur test
         J_ttd_fold = float(np.mean((np.asarray(y_ttd_te) - np.asarray(y_pred_ttd)) ** 2))
         J_flex_fold = float(np.mean((np.asarray(y_flex_te) - np.asarray(y_pred_flex)) ** 2))
         J_ttd_list.append(J_ttd_fold)
         J_flex_list.append(J_flex_fold)
-        # Résidus OOS par trajectoire : on re-découpe par trajectoire test
-        # Approximation rigoureuse : on recalcule par trajectoire test individuellement
-        # pour éviter de mélanger les frontières (Correction 6)
         for ti, traj_obj in enumerate(test_trajs):
             rows_one = rows_from_trajs([traj_obj])
             X1_ttd, y1_ttd = build_X_TTD(rows_one)
@@ -224,50 +211,32 @@ def main():
     print(f"   J_CV TTD={J_ttd:.4f}, Flex={J_flex:.4f} (moyenne 5 plis, ré-fit)")
 
     # -------------------------------------------------
-    # 4. Test Freedman-Lane — Correction 3 : même contraste
-    #    T3_obs calculé sur Y factoriel avec effet jour retiré de la même façon
-    #    que dans freedman_lane. On conserve toute la distribution T3_perm.
+    # 4. Test Freedman-Lane — v0.6.3 : même contraste, 3 retours
     # -------------------------------------------------
     print("4. Test Freedman-Lane...")
     Y_list = [d["Y"] for d in D_ident if d["type"] == "factoriel"]
     design = [(d["C"], d["O"], d["I"]) for d in D_ident if d["type"] == "factoriel"]
     jour_list = [d["jour"] for d in D_ident if d["type"] == "factoriel"]
-    # T3_obs via la même fonction que les permutations (dans statistics.py)
-    # compute_T3 doit prendre (Y, design, jour) et non des moyennes agrégées seules,
-    # sinon observé et permuté ne testent pas la même quantité.
-    # On appelle la version harmonisée : compute_T3(Y, design, jour)
-    try:
-        T3_obs = compute_T3(Y_list, design, jour_list)
-    except TypeError:
-        # Fallback ancien API : moyennes par cellule — à corriger dans statistics.py avant commit
-        Y_dict = {}
-        for d in D_ident:
-            if d["type"] == "factoriel":
-                key = f"{d['C']}{d['O']}{d['I']}"
-                Y_dict.setdefault(key, []).append(d["Y"])
-        Y_means = {k: float(np.mean(v)) for k, v in Y_dict.items()}
-        T3_obs = compute_T3(Y_means)
-        print("   ATTENTION : compute_T3 ancien API (moyennes), à harmoniser dans statistics.py")
-    p_value, T3_perm = freedman_lane(Y_list, design, jour_list, B=C.B_PERM, seed=C.SEEDS["factoriel"])
-    # Sauvegarde distribution pour audit
+    # v0.6.3 : API harmonisée, pas de fallback moyennes
+    T3_obs = compute_T3(Y_list, design, jour_list)
+    p_value, T3_obs_check, T3_perm = freedman_lane(Y_list, design, jour_list, B=C.B_PERM, seed=C.SEEDS["factoriel"])
+    assert abs(float(T3_obs) - float(T3_obs_check)) < 1e-9, f"T3 divergent : compute_T3={T3_obs}, freedman_lane={T3_obs_check}"
     T3_perm_list = list(T3_perm) if hasattr(T3_perm, "__len__") else []
     print(f"   T3_obs={T3_obs:.4f}, p={p_value:.4f}, alpha={C.ALPHA}, n_perm={len(T3_perm_list)}")
 
     # -------------------------------------------------
     # 5. D_reg : appariée, 6 combinaisons kappa x Ta, I=0
-    #    Correction 7 : classement sur L_reg_penalise, jamais sur réussies seules
-    #    Correction 5 : PAS de flexible en régulation
     # -------------------------------------------------
     print("5. Régulation D_reg (appariée, kappa x Ta, I=0)...")
     controllers = {"P": controller_P, "PI": controller_PI, "PID": controller_PID, "TTD": controller_TTD, "TTD_ablated": controller_TTD_ablated}
     D_reg_results = {}
-    # On stocke per_run complet pour audit (Correction 9)
-    per_run_all = {}  # name -> liste de dicts
+    per_run_all = {}
+    N_REG = getattr(C, "N_REG", 30)
     for name, fn in controllers.items():
         per_run = []
         n_echec = 0
         n_sat_total = 0
-        for i in range(30):
+        for i in range(N_REG):
             rng = np.random.default_rng(C.SEEDS["reg"] + i)
             eps_seq = rng.normal(0, 0.1, size=200)
             Ta = Ta_jours[i % 3]
@@ -276,7 +245,6 @@ def main():
             z0 = cond0["z0"]
             kappa = i % 2
             res = run_closed_loop(fn, T0, z0, Ta, eps_seq, kappa)
-            # res : L_reg (inf si échec), L_reg_penalise (1000 si échec), echec, composantes
             per_run.append({
                 "run": i, "Ta": float(Ta), "T0": float(T0), "z0": float(z0), "kappa": int(kappa),
                 "seed_reg": int(C.SEEDS["reg"] + i),
@@ -298,7 +266,6 @@ def main():
             if res["echec"]:
                 n_echec += 1
         per_run_all[name] = per_run
-        # Moyennes : pénalisée (classement) + succès (descriptif)
         vals_penalise = [r["L_reg_penalise"] for r in per_run]
         vals_succes = [r["L_reg_succes"] for r in per_run if r["L_reg_succes"] is not None]
         D_reg_results[name] = {
@@ -306,12 +273,12 @@ def main():
             "L_reg_std_penalise": float(np.std(vals_penalise)),
             "L_reg_mean_succes": float(np.mean(vals_succes)) if vals_succes else None,
             "L_reg_std_succes": float(np.std(vals_succes)) if vals_succes else None,
-            "n": 30, "n_echec": n_echec, "n_saturations_total": int(n_sat_total),
+            "n": N_REG, "n_echec": n_echec, "n_saturations_total": int(n_sat_total),
             "per_run": per_run,
         }
-        print(f"   {name} : pénalisé={D_reg_results[name]['L_reg_mean_penalise']:.4f}, succès={D_reg_results[name]['L_reg_mean_succes']}, échecs={n_echec}/30")
+        print(f"   {name} : pénalisé={D_reg_results[name]['L_reg_mean_penalise']:.4f}, succès={D_reg_results[name]['L_reg_mean_succes']}, échecs={n_echec}/{N_REG}")
 
-    # Comparaisons appariées — Correction 8 : complètes
+    # Comparaisons appariées
     paired_results = {}
     for other in ["P", "PI", "PID", "TTD_ablated"]:
         diffs = []
@@ -321,8 +288,6 @@ def main():
         n_echec_TTD = 0
         n_echec_other = 0
         for a, b in zip(per_run_all["TTD"], per_run_all[other]):
-            # a = TTD, b = autre, mêmes conditions (même run i, même graine)
-            # diff = b_penalise - a_penalise, >0 = TTD meilleur
             d = float(b["L_reg_penalise"] - a["L_reg_penalise"])
             diffs.append(d)
             n_pair += 1
@@ -330,7 +295,6 @@ def main():
                 n_echec_TTD += 1
             if b["echec"]:
                 n_echec_other += 1
-            # Classement lexicographique : réussie > échouée
             if a["echec"] != b["echec"]:
                 if not a["echec"] and b["echec"]:
                     wins += 1
@@ -346,22 +310,19 @@ def main():
         }
         print(f"   Apparié TTD vs {other} : mean_diff={stats['mean_diff']:.4f}, IC95=[{stats['IC95_low']:.4f}, {stats['IC95_high']:.4f}], dz={stats['cohen_dz']:.3f}, TTD gagne {wins}/{n_pair}, égalités {ties}")
 
-    # Ablation : aussi en apparié (déjà dans paired TTD_vs_TTD_ablated)
     ablation_gain = paired_results["TTD_vs_TTD_ablated"]["mean_diff"]
     print(f"   Ablation (appariée) : gain TTD vs ablated = {ablation_gain:.4f} (positif = le terme aide)")
 
     # -------------------------------------------------
-    # 6. Résidus OOS — Correction 6 : par trajectoire, jamais mélangés
+    # 6. Résidus OOS — par trajectoire, jamais mélangés
     # -------------------------------------------------
     print("6. Analyse résidus OOS TTD...")
-    # Autocorrélation lag1 PAR trajectoire, puis moyenne
     ac1_list = []
     resid_all = []
     for entry in oos_resid_ttd:
         r = np.asarray(entry["resid"], dtype=float)
         resid_all.extend(r.tolist())
         if len(r) > 2:
-            # Corrélation entre r[t] et r[t+1] DANS la même trajectoire
             ac = float(np.corrcoef(r[:-1], r[1:])[0, 1])
             if not np.isnan(ac):
                 ac1_list.append(ac)
@@ -376,7 +337,7 @@ def main():
     oracle = {"note": "Diagnostic oracle — non comparatif.", "J_CV_TTD": float(J_ttd), "J_CV_flex": float(J_flex)}
 
     # -------------------------------------------------
-    # 8. Écriture résultats + manifeste — Correction 9 : tout archiver
+    # 8. Écriture résultats + manifeste
     # -------------------------------------------------
     def safe_float(x):
         if x is None:
@@ -401,13 +362,13 @@ def main():
         }
 
     results = {
-        "version": "TTD V2.2", "execution": "v0.6.2",
+        "version": "TTD V2.2", "execution": "v0.6.3",
         "date_execution": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "n_D_ident": len(D_ident), "n_exclusions": len(exclusions),
         "T3_obs": float(T3_obs), "p_value": float(p_value), "alpha": C.ALPHA,
         "significatif": bool(p_value < C.ALPHA),
         "T3_perm": T3_perm_list[:1000],
-        "T3_perm_note": "Distribution complète archivée dans results/T3_perm_v06.csv si >1000",
+        "T3_perm_note": "Distribution complète archivée dans results/T3_perm_v063.csv si >1000",
         "J_CV": {"TTD": float(J_ttd), "flex": float(J_flex), "J_ttd_par_pli": J_ttd_list, "J_flex_par_pli": J_flex_list, "note": "CV sans fuite, ré-fit par pli"},
         "D_reg": D_reg_json,
         "D_reg_note": "Classement sur L_reg_mean_penalise (1000 si échec). Flexible JAMAIS en régulation.",
@@ -425,34 +386,34 @@ def main():
         "coef_flex": model_flex_full["coef"].tolist(),
     }
 
-    with open("results/results_v06.json", "w", encoding="utf-8") as f:
+    with open("results/results_v063.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, ensure_ascii=False)
 
     import csv
-    with open("results/T3_v06.csv", "w", newline="", encoding="utf-8") as f:
+    with open("results/T3_v063.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["T3_obs", "p_value", "alpha", "significatif"])
         w.writerow([T3_obs, p_value, C.ALPHA, p_value < C.ALPHA])
-    with open("results/T3_perm_v06.csv", "w", newline="", encoding="utf-8") as f:
+    with open("results/T3_perm_v063.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["T3_perm"])
         for v in T3_perm_list:
             w.writerow([v])
-    with open("results/regulation_v06.csv", "w", newline="", encoding="utf-8") as f:
+    with open("results/regulation_v063.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["modele", "L_reg_mean_penalise", "L_reg_std_penalise", "L_reg_mean_succes", "n", "n_echec"])
         for k, v in D_reg_json.items():
             w.writerow([k, v["L_reg_mean_penalise"], v["L_reg_std_penalise"], v["L_reg_mean_succes"], v["n"], v["n_echec"]])
-    with open("results/paired_v06.csv", "w", newline="", encoding="utf-8") as f:
+    with open("results/paired_v063.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["comparaison", "mean_diff", "std_diff", "IC95_low", "IC95_high", "t_stat", "p_paire", "cohen_dz", "TTD_wins", "ties", "n_pair", "win_rate", "n_echec_TTD", "n_echec_other"])
         for k, v in paired_results.items():
             w.writerow([k, v["mean_diff"], v["std_diff"], v["IC95_low"], v["IC95_high"], v["t_stat"], v["p_paire"], v["cohen_dz"], v["TTD_wins"], v["ties"], v["n_pair"], v["win_rate"], v["n_echec_TTD"], v["n_echec_other"]])
     write_manifest(results)
 
-    print("=== Fin v0.6.2 ===")
+    print("=== Fin v0.6.3 ===")
     print(f"T3={T3_obs:.4f}, p={p_value:.4f}, J_TTD={J_ttd:.4f}, J_flex={J_flex:.4f}, Ablation_gain_apparie={ablation_gain}")
-    print("Fichiers : results/results_v06.json, results/T3_v06.csv, results/T3_perm_v06.csv, results/regulation_v06.csv, results/paired_v06.csv, MANIFEST.json")
+    print("Fichiers : results/results_v063.json, results/T3_v063.csv, results/T3_perm_v063.csv, results/regulation_v063.csv, results/paired_v063.csv, MANIFEST.json")
 
 if __name__ == "__main__":
     main()
